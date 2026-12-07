@@ -1,0 +1,85 @@
+name: seal-build
+
+# Upstream (nahsra/antisamy 1.5.8) ships no CI; this workflow mirrors the README's
+# documented "mvn package" build, on the toolchain recorded in the released jar's
+# manifest (Apache Maven 3.5.3, JDK 1.8.0_172, compiling to 1.7 bytecode).
+on:
+  workflow_dispatch:
+    inputs:
+      test-filter:
+        description: "Surefire test selector(s); empty runs the full suite"
+        required: false
+        default: ""
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MAVEN_VERSION: 3.5.3
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 8
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "8"
+          cache: maven
+
+      - name: Cache Maven ${{ env.MAVEN_VERSION }}
+        id: maven-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/apache-maven-${{ env.MAVEN_VERSION }}
+          key: ${{ runner.os }}-${{ runner.arch }}-apache-maven-${{ env.MAVEN_VERSION }}
+
+      - name: Install Maven ${{ env.MAVEN_VERSION }}
+        if: steps.maven-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL "https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz" \
+            | tar -xz -C "$HOME"
+
+      - name: Put Maven on PATH
+        run: |
+          echo "$HOME/apache-maven-${MAVEN_VERSION}/bin" >> "$GITHUB_PATH"
+
+      - name: Build and test (mvn package)
+        env:
+          TEST_FILTER: ${{ inputs.test-filter }}
+        run: |
+          mvn -version
+          if [ -n "${{ inputs.test-filter }}" ]; then
+            mvn -B -V -Dmaven.javadoc.skip=true -Dtest="${TEST_FILTER// /,}" -DfailIfNoTests=false clean package
+          else
+            mvn -B -V -Dmaven.javadoc.skip=true clean package
+          fi
+
+      - name: Test summary and skipped tests
+        if: always()
+        run: |
+          shopt -s nullglob
+          files=(target/surefire-reports/TEST-*.xml)
+          if [ ${#files[@]} -eq 0 ]; then echo "No surefire reports found"; exit 0; fi
+          total=0; fail=0; err=0; skip=0
+          for f in "${files[@]}"; do
+            line=$(grep -m1 -o '<testsuite[^>]*>' "$f")
+            t=$(echo "$line" | grep -o ' tests="[0-9]*"' | grep -o '[0-9]*')
+            fa=$(echo "$line" | grep -o ' failures="[0-9]*"' | grep -o '[0-9]*')
+            e=$(echo "$line" | grep -o ' errors="[0-9]*"' | grep -o '[0-9]*')
+            s=$(echo "$line" | grep -o ' skipped="[0-9]*"' | grep -o '[0-9]*')
+            echo "$(basename "$f" .xml): tests=${t:-0} failures=${fa:-0} errors=${e:-0} skipped=${s:-0}"
+            total=$((total+${t:-0})); fail=$((fail+${fa:-0})); err=$((err+${e:-0})); skip=$((skip+${s:-0}))
+          done
+          echo "Skipped tests (one line per test with reason):"
+          grep -l '<skipped' "${files[@]}" >/dev/null 2>&1 && grep -h -B1 '<skipped' "${files[@]}" || echo "  none"
+          echo "TOTAL: tests=$total passed=$((total-fail-err-skip)) failures=$fail errors=$err skipped=$skip"
+
+      - name: Upload jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: antisamy-jar
+          path: |
+            target/antisamy-*.jar
+            !target/antisamy-*-sources.jar
+          if-no-files-found: error
