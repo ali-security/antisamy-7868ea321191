@@ -69,6 +69,8 @@ public class MagicSAXFilter extends DefaultFilter implements XMLDocumentFilter {
 	private boolean isNofollowAnchors;
 	private boolean isValidateParamAsEmbed;
 	private boolean inCdata = false;
+	// number of currently open elements whose content browsers parse as raw text
+	private int rawTextElementDepth = 0;
     // From policy
     private boolean preserveComments;
     private int maxInputSize;
@@ -91,6 +93,7 @@ public class MagicSAXFilter extends DefaultFilter implements XMLDocumentFilter {
         cssAttributes = null;
         cssScanner = null;
         inCdata = false;
+        rawTextElementDepth = 0;
 
     }
 
@@ -125,7 +128,12 @@ public class MagicSAXFilter extends DefaultFilter implements XMLDocumentFilter {
 			// PRESERVE_COMMENTS setting.
 			if (value != null) {
                 value = conditionalDirectives.matcher(value).replaceAll("");
-				super.comment(new XMLString(value.toCharArray(), 0, value.length()), augs);
+				// Remove comments that browsers would end early or would not
+				// parse as comments at all, as their content would be rendered
+				// as markup.
+				if (rawTextElementDepth == 0 && !Constants.isCommentEndedEarly(value)) {
+					super.comment(new XMLString(value.toCharArray(), 0, value.length()), augs);
+				}
 			}
 		}
 	}
@@ -148,6 +156,9 @@ public class MagicSAXFilter extends DefaultFilter implements XMLDocumentFilter {
     }
 
 	public void endElement(QName element, Augmentations augs) throws XNIException {
+        if (rawTextElementDepth > 0 && isRawTextElement(element)) {
+            rawTextElementDepth--;
+        }
         Ops topOp = peekTop();
         if (Ops.REMOVE == topOp) {
 			// content is removed altogether
@@ -230,6 +241,9 @@ public class MagicSAXFilter extends DefaultFilter implements XMLDocumentFilter {
 	}
 
 	public void startElement(QName element, XMLAttributes attributes, Augmentations augs) throws XNIException {
+		if (isRawTextElement(element)) {
+			rawTextElementDepth++;
+		}
 		// see if we have a policy for this tag.
         String tagNameLowerCase = element.localpart.toLowerCase();
         Tag tag = policy.getTagByLowercaseName(tagNameLowerCase);
@@ -401,6 +415,11 @@ public class MagicSAXFilter extends DefaultFilter implements XMLDocumentFilter {
 
 	private QName makeSimpleQname(String name) {
 		return new QName("", name, name, "");
+	}
+
+	private boolean isRawTextElement(QName element) {
+		String name = element.localpart != null ? element.localpart : element.rawname;
+		return name != null && Constants.rawTextElements.contains(name.toLowerCase());
 	}
 
 	private void addError(String errorKey, Object[] objs) {

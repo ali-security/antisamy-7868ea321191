@@ -46,6 +46,29 @@ public class Constants {
     	"iframe", "script", "link"
     };
 
+    /*
+     * Elements whose content browsers parse as raw text. A comment kept inside
+     * one of them is not a comment for the browser, so a closing tag within it
+     * ends the element and the rest of the comment is rendered as markup.
+     */
+    static final Set<String> rawTextElements = new HashSet<String>(Arrays.asList(
+        "script", "style", "title", "textarea", "xmp", "iframe", "noembed",
+        "noframes", "noscript", "plaintext"
+    ));
+
+    /**
+     * Checks whether browsers would end a comment with the given content
+     * before its "--&gt;" closing, rendering the rest of it as markup. That
+     * happens when the content starts with "&gt;" or "-&gt;", or when it
+     * contains "--!&gt;".
+     *
+     * @param comment The content of the comment.
+     * @return true if the comment would be ended early by browsers.
+     */
+    static boolean isCommentEndedEarly(String comment) {
+        return comment.startsWith(">") || comment.startsWith("->") || comment.contains("--!>");
+    }
+
     static {
         Attribute paramNameAttr = new Attribute("name", Arrays.asList(Policy.ANYTHING_REGEXP), Collections.<String>emptyList(), null, null );
         Attribute paramValueAttr = new Attribute("value", Arrays.asList(Policy.ANYTHING_REGEXP), Collections.<String>emptyList(), null, null );
